@@ -1,0 +1,88 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: dev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+
+  auth-service:
+    build:
+      context: ../auth-service
+    environment:
+      DATABASE_URL: postgresql://dev:dev@db:5432/auth_service_development
+      JWT_SECRET: secret_key_development
+      RAILS_ENV: development
+    ports:
+      - "3001:3001"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "bundle exec rails db:create db:migrate && bundle exec rails server -b 0.0.0.0 -p 3001"
+
+  notification-service:
+    build:
+      context: ../notification-service
+    environment:
+      DATABASE_URL: postgresql://dev:dev@db:5432/notification_service_development
+      RAILS_ENV: development
+    ports:
+      - "3002:3002"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "bundle exec rails db:create db:migrate && bundle exec rails server -b 0.0.0.0 -p 3002"
+
+  webscraping-manager:
+    build:
+      context: .
+    environment:
+      DATABASE_URL: postgresql://dev:dev@db:5432/webscraping_manager_development
+      JWT_SECRET: secret_key_development
+      AUTH_SERVICE_URL: http://auth-service:3001
+      NOTIFICATION_SERVICE_URL: http://notification-service:3002
+      REDIS_URL: redis://redis:6379/0
+      RAILS_ENV: development
+    ports:
+      - "3000:3000"
+    depends_on:
+       db:
+        condition: service_healthy
+       redis:
+        condition: service_started
+       auth-service:
+        condition: service_started
+       notification-service:
+        condition: service_started
+    command: >
+      sh -c "bundle exec rails db:create db:migrate && bundle exec rails server -b 0.0.0.0 -p 3000"
+
+  sidekiq:
+    build:
+      context: .
+    environment:
+      DATABASE_URL: postgresql://dev:dev@db:5432/webscraping_manager_development
+      JWT_SECRET: secret_key_development
+      AUTH_SERVICE_URL: http://auth-service:3001
+      NOTIFICATION_SERVICE_URL: http://notification-service:3002
+      REDIS_URL: redis://redis:6379/0
+      RAILS_ENV: development
+    depends_on:
+      - db
+      - redis
+      - webscraping-manager
+    command: bundle exec sidekiq
+
+volumes:
+  postgres_data:
